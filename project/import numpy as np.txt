@@ -1,0 +1,392 @@
+import numpy as np
+def distance(p1, p2):
+    return np.linalg.norm(np.array(p1) - np.array(p2))
+
+def normalized_landmarks(hand_landmarks, width, height):
+    points = [
+        [landmark.x * width, landmark.y * height]
+        for landmark in hand_landmarks.landmark
+    ]
+    points = np.asarray(points, dtype=np.float32)
+    wrist = points[0]
+    points -= wrist
+    scale = np.max(np.linalg.norm(points, axis=1)) or 1.0
+    points /= scale
+    return points.flatten()
+
+def hand_pose(landmarks):
+    """
+    Detect a small set of gestures using fingertip and joint positions.
+    landmarks contains MediaPipe normalized coordinates.
+    """
+    fingers = [
+        landmarks[8].y < landmarks[6].y,   # Index
+        landmarks[12].y < landmarks[10].y, # Middle
+        landmarks[16].y < landmarks[14].y, # Ring
+        landmarks[20].y < landmarks[18].y, # Pinky
+    ]
+    thumb_x = landmarks[4].x
+    thumb_ip_x = landmarks[3].x
+    thumb_up = landmarks[4].y < landmarks[2].y
+    thumb_out = abs(thumb_x - thumb_ip_x) > 0.025
+
+    index_tip = np.array([landmarks[8].x, landmarks[8].y])
+    thumb_tip = np.array([landmarks[4].x, landmarks[4].y])
+    pinch = distance(index_tip, thumb_tip) < 0.055
+    if pinch:
+        return "PINCH"
+    if all(fingers):
+        return "OPEN_PALM"
+    if not any(fingers):
+        return "FIST"
+    if thumb_up and thumb_out and not any(fingers):
+        return "THUMBS_UP"
+    if sum(fingers) == 2 and fingers[0] and fingers[1]:
+        return "V_SIGN"
+    if fingers[0] and not any(fingers[1:]):
+        return "POINT"
+    return "UNKNOWN"
+   import pyautogui
+   import time
+
+class MouseController:
+    def __init__(self, smoothing=0.20, screen_margin=20):
+        pyautogui.FAILSAFE = False
+        self.screen_width, self.screen_height = pyautogui.size()
+        self.margin = screen_margin
+        self.smoothing = smoothing
+        self.cursor_x = self.screen_width // 2
+        self.cursor_y = self.screen_height // 2
+        self.dragging = False
+        self.last_click = 0.0
+
+    def move(self, x, y):
+        x = max(self.margin, min(self.screen_width - self.margin, x))
+        y = max(self.margin, min(self.screen_height - self.margin, y))
+
+        self.cursor_x = int(
+            self.cursor_x * self.smoothing +
+            x * (1 - self.smoothing)
+        )
+        self.cursor_y = int(
+            self.cursor_y * self.smoothing +
+            y * (1 - self.smoothing)
+        )
+
+        pyautogui.moveTo(self.cursor_x, self.cursor_y)
+
+    def update(self, gesture):
+        now = time.time()
+
+        if gesture == "PINCH":
+            if not self.dragging:
+                pyautogui.mouseDown()
+                self.dragging = True
+        elif self.dragging:
+            pyautogui.mouseUp()
+            self.dragging = False
+
+        if gesture == "THUMBS_UP":
+            if now - self.last_click > 1.0:
+                pyautogui.rightClick()
+                self.last_click = now
+#from pynput.keyboard import Controller, Keyimport time
+
+class GameController:
+    def __init__(self):
+        self.keyboard = Controller()
+        self.pressed = set()
+        self.last_action = 0.0
+        self.cooldown = 0.25
+
+    def press(self, key, duration=None):
+        self.keyboard.press(key)
+        if duration:
+            time.sleep(duration)
+            self.keyboard.release(key)
+
+    def release(self, key):
+        if key in self.pressed:
+            self.keyboard.release(key)
+            self.pressed.remove(key)
+
+    def release_all(self):
+        for key in tuple(self.pressed):
+            self.keyboard.release(key)
+        self.pressed.clear()
+
+    def move(self, direction):
+        key_map = {
+            "UP": "w",
+            "DOWN": "s",
+            "LEFT": "a",
+            "RIGHT": "d",
+        }
+        key = key_map.get(direction)
+        if not key:
+            return
+
+        if key not in self.pressed:
+            self.keyboard.press(key)
+            self.pressed.add(key)
+        def action(self, gesture):
+        now = time.time()
+        if now - self.last_action < self.cooldown:
+            return
+        if gesture == "V_SIGN":
+            self.press(Key.space)
+        elif gesture == "THUMBS_UP":
+            self.press("e")
+        elif gesture == "FIST":
+            self.press("q")
+
+        self.last_action = now
+import cv2
+import mediapipe as mp
+import numpy as np
+import csv
+import os
+mp_hands = mp.solutions.hands
+mp_drawing = mp.solutions.drawing_utils
+
+LABELS = [
+    "POINT",
+    "PINCH",
+    "OPEN_PALM",
+    "FIST",
+    "THUMBS_UP",
+    "V_SIGN",
+]
+
+#highlight the second media pipe in the main method
+def normalized_features(hand_landmarks, width, height):
+    points = [
+        [lm.x * width, lm.y * height]
+        for lm in hand_landmarks.landmark
+    ]
+    points = np.asarray(points, dtype=np.float32)
+
+    wrist = points[0]
+    points -= wrist
+    scale = np.linalg.norm(points, axis=1).max() or 1.0
+    points /= scale
+    return points.flatten()
+
+#second level gesturing wuth media pipe with two strings
+os.makedirs("data", exist_ok=True)
+csv_path = "data/samples.csv"
+cap = cv2.VideoCapture(0)
+collecting = False
+label = LABELS[0]
+
+with mp_hands.Hands(
+    static_image_mode=False,
+    max_num_hands=1,
+    min_detection_confidence=0.7,
+    min_tracking_confidence=0.7,
+) as hands:
+    print("Labels: " + ", ".join(LABELS))
+    print("Press 0-5 to select a label.")
+    print("Press S to start/stop collection.")
+    print("Press Q to quit.")
+
+    while True:
+        success, frame = cap.read()
+        if not success:
+            break
+
+        frame = cv2.flip(frame, 1)
+        height, width = frame.shape[:2]
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        results = hands.process(rgb)
+        if results.multi_hand_landmarks:
+            for hand_landmarks in results.multi_hand_landmarks:
+                mp_drawing.draw_landmarks(
+                    frame,
+                    hand_landmarks,
+                    mp_hands.HAND_CONNECTIONS,
+                )
+                if collecting:
+                    feature = normalized_features(hand_landmarks, width, height)
+                    with open(csv_path, "a", newline="") as file:
+                        writer = csv.writer(file)
+                        writer.writerow([label, *feature])
+
+#adding of system OpenCV at this state on the main method
+        cv2.putText(
+            frame,
+            f"Label: {label}",
+            (20, 40),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1,
+            (0, 255, 0) if collecting else (0, 165, 255),
+            2,
+        )
+        cv2.putText(
+            frame,
+            "S=collect  Q=quit",
+            (20, 80),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2,
+        )
+        cv2.imshow("Collect Gesture Samples", frame)
+        key = cv2.waitKey(1) & 0xFF
+        if ord("0") <= key <= ord("5"):
+            label = LABELS[key - ord("0")]
+        elif key == ord("s"):
+            collecting = not collecting
+        elif key == ord("q"):
+            break;
+cap.release()
+cv2.destroyAllWindows()
+import cv2
+import mediapipe as mp
+import os
+import numpy as np
+
+from gestures import hand_pose, normalized_landmarks
+from mouse_controller import MouseController
+from game_controller import GameController
+from gesture_models import EnsembleGestureModel
+
+
+CAMERA_INDEX = 0
+MODEL_PATH = "models/gesture_model.joblib"
+
+mp_hands = mp.solutions.hands
+mp_drawing = mp.solutions.drawing_utils
+
+mouse = MouseController(smoothing=0.15)
+game = GameController()
+model = EnsembleGestureModel()
+
+if os.path.exists(MODEL_PATH):
+    model.load(MODEL_PATH)
+    print("Loaded trained model.")
+
+cap = cv2.VideoCapture(CAMERA_INDEX)
+mode = "MOUSE"
+mode_hold = False
+last_gesture = "UNKNOWN"
+
+with mp_hands.Hands(
+    static_image_mode=False,
+    max_num_hands=1,
+    min_detection_confidence=0.70,
+    min_tracking_confidence=0.70,
+) as hands:
+#divistion the number of gesturing from the main OpenCV 
+    while True:
+        success, frame = cap.read()
+        if not success:
+            break
+
+        frame = cv2.flip(frame, 1)
+        height, width = frame.shape[:2]
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        results = hands.process(rgb)
+
+        gesture = "UNKNOWN"
+        ml_gesture = "UNKNOWN"
+        ml_confidence = 0.0
+
+        if results.multi_hand_landmarks:
+            hand_landmarks = results.multi_hand_landmarks[0]
+            mp_drawing.draw_landmarks(
+                frame,
+                hand_landmarks,
+                mp_hands.HAND_CONNECTIONS,
+            )
+
+            rule_gesture = hand_pose(hand_landmarks.landmark)
+            feature = normalized_landmarks(hand_landmarks, width, height)
+
+            if model.trained:
+                ml_gesture, ml_confidence = model.predict(feature)
+                if ml_confidence >= 0.60:
+                    gesture = ml_gesture
+                else:
+                    gesture = rule_gesture
+            else:
+                gesture = rule_gesture
+
+            if gesture == "OPEN_PALM":
+                mode = "MOUSE"
+            elif gesture == "FIST" and not mode_hold:
+                mode = "GAME"
+                mode_hold = True
+            elif gesture != "FIST":
+                mode_hold = False
+
+            if mode == "MOUSE":
+                index_tip = hand_landmarks.landmark[8]
+                screen_x = int(index_tip.x * width)
+                screen_y = int(index_tip.y * height)
+
+                screen_width = mouse.screen_width
+                screen_height = mouse.screen_height
+                mouse.move(
+                    screen_x / width * screen_width,
+                    screen_y / height * screen_height,
+                )
+                mouse.update(gesture)
+
+            elif mode == "GAME":
+                wrist_x = hand_landmarks.landmark[0].x
+                wrist_y = hand_landmarks.landmark[0].y
+                direction = None
+
+                if wrist_x < 0.35:
+                    direction = "LEFT"
+                elif wrist_x > 0.65:
+                    direction = "RIGHT"
+                elif wrist_y < 0.35:
+                    direction = "UP"
+                elif wrist_y > 0.65:
+                    direction = "DOWN"
+
+                if direction:
+                    game.move(direction)
+                else:
+                    game.release_all()
+
+                game.action(gesture)
+
+        else:
+            if mode == "GAME":
+                game.release_all()
+
+        cv2.putText(
+            frame,
+            f"Mode: {mode}",
+            (20, 40),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1,
+            (0, 255, 0),
+            2,
+        )
+        cv2.putText(
+            frame,
+            f"Gesture: {gesture}",
+            (20, 80),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (255, 255, 255),
+            2,
+        )
+
+        cv2.imshow("Hand Gesture HCI", frame)
+
+        key = cv2.waitKey(1) & 0xFF
+        if key == ord("q"):
+            break
+        if key == ord("m"):
+            mode = "MOUSE"
+        if key == ord("g"):
+            mode = "GAME"
+
+cap.release()
+game.release_all()
+cv2.destroyAllWindows()
